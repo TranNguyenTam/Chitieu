@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatVND, parseVND } from './money';
+import { evalAmount, formatExpr, formatVND, hasOperator, parseVND } from './money';
 
 describe('formatVND', () => {
   it('nhóm hàng nghìn bằng dấu chấm', () => {
@@ -27,5 +27,68 @@ describe('parseVND', () => {
   });
   it('từ chối số vượt giới hạn an toàn', () => {
     expect(parseVND('99999999999999999999')).toBeNull();
+  });
+});
+
+describe('evalAmount', () => {
+  it('cộng nhiều khoản, chấp nhận dấu chấm ngăn nghìn và khoảng trắng', () => {
+    expect(evalAmount('45.000 + 30.000')).toBe(75000);
+    expect(evalAmount('45000+30000+5000')).toBe(80000);
+    expect(evalAmount(' 50.000 - 20.000 ')).toBe(30000);
+  });
+  it('nhân chia trước, cộng trừ sau', () => {
+    expect(evalAmount('10000 + 5000 × 2')).toBe(20000);
+    expect(evalAmount('10000+5000*2')).toBe(20000);
+    expect(evalAmount('300.000 ÷ 3')).toBe(100000);
+    expect(evalAmount('300000/3 + 1000')).toBe(101000);
+  });
+  it('làm tròn đến đồng', () => {
+    expect(evalAmount('100000 ÷ 3')).toBe(33333);
+    expect(evalAmount('100000 ÷ 6')).toBe(16667);
+  });
+  it('một số thường vẫn hoạt động như trước', () => {
+    expect(evalAmount('1.234.567')).toBe(1234567);
+    expect(evalAmount('25 000 ₫')).toBe(25000);
+  });
+  it('từ chối phép tính chưa xong hoặc sai', () => {
+    for (const bad of ['', '45000 +', '+5000', '5000 + + 1', '5000 abc', 'abc', '0', '5000 ÷ 0', '(1+2)', '1.5 + 2,5x']) {
+      expect(evalAmount(bad), bad).toBeNull();
+    }
+  });
+  it('từ chối kết quả không dương hoặc quá lớn', () => {
+    expect(evalAmount('20000 - 50000')).toBeNull();
+    expect(evalAmount('20000 - 20000')).toBeNull();
+    expect(evalAmount('99999999999 × 99999999999')).toBeNull();
+  });
+});
+
+describe('hasOperator', () => {
+  it('nhận biết có phép tính', () => {
+    expect(hasOperator('45.000')).toBe(false);
+    expect(hasOperator('45.000 + 1')).toBe(true);
+    expect(hasOperator('45000*2')).toBe(true);
+  });
+});
+
+describe('formatExpr (định dạng khi đang gõ)', () => {
+  it('chấm ngăn nghìn từng số, khoảng trắng quanh dấu', () => {
+    expect(formatExpr('45000+30000')).toBe('45.000 + 30.000');
+    expect(formatExpr('1234567')).toBe('1.234.567');
+    expect(formatExpr('')).toBe('');
+  });
+  it('đang gõ dở vẫn giữ dấu cuối', () => {
+    expect(formatExpr('45000+')).toBe('45.000 +');
+  });
+  it('dấu liên tiếp thì dấu sau thay dấu trước; dấu đầu dòng bị bỏ', () => {
+    expect(formatExpr('45000+-')).toBe('45.000 -');
+    expect(formatExpr('+5')).toBe('5');
+    expect(formatExpr('*')).toBe('');
+  });
+  it('đổi * và / sang × ÷, bỏ ký tự lạ', () => {
+    expect(formatExpr('2*3/4')).toBe('2 × 3 ÷ 4');
+    expect(formatExpr('abc12x')).toBe('12');
+  });
+  it('gõ tiếp từ chuỗi đã định dạng không bị lệch', () => {
+    expect(formatExpr('45.000 + 30.0000')).toBe('45.000 + 300.000');
   });
 });

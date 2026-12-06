@@ -4,6 +4,7 @@
 
 ## Chức năng
 - Nhập thu/chi, danh mục, ghi chú, ngày; sửa/xóa; lịch sử theo tháng
+- Ô số tiền nhận phép tính (+ − × ÷), ví dụ `45.000 + 30.000`, kết quả hiện ngay
 - Ngân sách tổng và theo danh mục, cảnh báo ở 80% và 100%
 - Báo cáo: biểu đồ tròn theo danh mục, cột theo ngày, 6 tháng gần nhất, so sánh tháng trước
 - Quản lý danh mục (thêm, đổi tên, ẩn/hiện)

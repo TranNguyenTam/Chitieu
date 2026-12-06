@@ -7,7 +7,7 @@ import '@fontsource/be-vietnam-pro/vietnamese-800.css';
 import './style.css';
 import { db, seedCategories } from './db';
 import { shiftMonth, todayLocal, weekdayVN } from './dates';
-import { formatVND, parseVND } from './money';
+import { evalAmount, formatExpr, formatVND, hasOperator, parseVND } from './money';
 import { addTransaction, deleteTransaction, listByMonth, summarize, updateTransaction } from './repo';
 import { budgetStatuses, newAlerts, removeBudget, setBudget, type BudgetStatus } from './budget';
 import { byCategory, byDay, compareChi, totalsByMonth, type CategoryShare, type MonthTotal } from './report';
@@ -72,9 +72,17 @@ function formHtml(): string {
         <button type="button" data-kind="chi" class="${state.kind === 'chi' ? 'on chi' : ''}">Chi</button>
         <button type="button" data-kind="thu" class="${state.kind === 'thu' ? 'on thu' : ''}">Thu</button>
       </div>
-      <label class="amt"><span class="sr">Số tiền</span>
+      <label class="amt" id="amtwrap"><span class="sr">Số tiền, có thể gõ phép tính như 45.000 + 30.000</span>
         <input id="amount" inputmode="numeric" placeholder="0" value="${e ? esc(formatVND(e.amount).replace(' ₫', '')) : ''}" ${e ? '' : 'autofocus'}>
         <span class="cur">₫</span></label>
+      <p class="calc" id="calc" aria-live="polite"></p>
+      <div class="ops" role="group" aria-label="Phép tính">
+        <button type="button" data-op="+" aria-label="Cộng">+</button>
+        <button type="button" data-op="-" aria-label="Trừ">−</button>
+        <button type="button" data-op="×" aria-label="Nhân">×</button>
+        <button type="button" data-op="÷" aria-label="Chia">÷</button>
+        <button type="button" data-op="=" aria-label="Tính kết quả">=</button>
+      </div>
     </section>
     <div class="chips" role="radiogroup" aria-label="Danh mục">
       ${cats.map((c) => `<button type="button" role="radio" aria-checked="${c.id === state.categoryId}" data-cat="${c.id}" style="--c:${catColor(c.id!)}" class="${c.id === state.categoryId ? 'on' : ''}"><i></i>${esc(c.name)}</button>`).join('')}
@@ -271,11 +279,27 @@ function bind() {
       if (!t) return;
       state.editing = t; state.kind = t.kind; state.categoryId = t.categoryId; state.tab = 'nhap'; window.scrollTo(0, 0); render();
     }));
-  app.querySelectorAll<HTMLInputElement>('#amount, #blimit').forEach((amount) =>
-    amount.addEventListener('input', () => {
-      const n = parseVND(amount.value);
-      amount.value = n === null ? amount.value.replace(/[^\d]/g, '') : formatVND(n).replace(' ₫', '');
+  app.querySelectorAll<HTMLInputElement>('#blimit').forEach((limit) =>
+    limit.addEventListener('input', () => {
+      const n = parseVND(limit.value);
+      limit.value = n === null ? limit.value.replace(/[^\d]/g, '') : formatVND(n).replace(' ₫', '');
     }));
+  const amountEl = app.querySelector<HTMLInputElement>('#amount');
+  amountEl?.addEventListener('input', () => { amountEl.value = formatExpr(amountEl.value); updateCalc(); });
+  app.querySelectorAll<HTMLButtonElement>('[data-op]').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // giữ bàn phím đang mở
+    b.addEventListener('click', () => {
+      if (!amountEl) return;
+      const op = b.dataset.op!;
+      if (op === '=') {
+        const r = evalAmount(amountEl.value);
+        if (r !== null) amountEl.value = formatExpr(String(r));
+      } else amountEl.value = formatExpr(amountEl.value + op);
+      amountEl.focus();
+      updateCalc();
+    });
+  });
+  updateCalc();
   const bcat = app.querySelector<HTMLSelectElement>('#bcat');
   bcat?.addEventListener('change', () => {
     const cur = budgets.find((b) => b.categoryId === Number(bcat.value));
@@ -353,17 +377,34 @@ function keepDraft() {
   const keep = { amount: val('#amount'), note: val('#note'), date: val('#date') };
   render().then(() => {
     set('#amount', keep.amount); set('#note', keep.note); if (keep.date) set('#date', keep.date);
+    updateCalc();
   });
+}
+
+/** Hiện kết quả ngay khi ô số tiền đang chứa phép tính. */
+function updateCalc() {
+  const el = app.querySelector<HTMLInputElement>('#amount');
+  const calc = app.querySelector<HTMLElement>('#calc');
+  if (!el || !calc) return;
+  const isExpr = hasOperator(el.value);
+  // Phép tính dài thì thu nhỏ chữ cho vừa một dòng (cỡ 30, tối thiểu 14).
+  el.style.fontSize = isExpr ? `${Math.max(14, Math.min(30, Math.floor(290 / (el.value.length * 0.66))))}px` : '';
+  const r = isExpr ? evalAmount(el.value) : null;
+  calc.textContent = r === null ? '' : `= ${formatVND(r)}`;
 }
 const val = (sel: string) => app.querySelector<HTMLInputElement>(sel)?.value ?? '';
 const set = (sel: string, v: string) => { const el = app.querySelector<HTMLInputElement>(sel); if (el) el.value = v; };
 
 async function onSubmit(ev: Event) {
   ev.preventDefault();
-  const amount = parseVND(val('#amount'));
-  const draft = { note: val('#note'), date: val('#date') };
-  const restore = () => { set('#note', draft.note); if (draft.date) set('#date', draft.date); };
-  if (amount === null) { state.error = 'Nhập số tiền lớn hơn 0'; return render().then(restore); }
+  const typed = val('#amount');
+  const amount = evalAmount(typed);
+  const draft = { amount: typed, note: val('#note'), date: val('#date') };
+  const restore = () => { set('#amount', draft.amount); set('#note', draft.note); if (draft.date) set('#date', draft.date); updateCalc(); };
+  if (amount === null) {
+    state.error = hasOperator(typed) ? 'Phép tính chưa hoàn chỉnh hoặc kết quả không lớn hơn 0' : 'Nhập số tiền lớn hơn 0';
+    return render().then(restore);
+  }
   const input = { kind: state.kind, amount, categoryId: state.categoryId, note: draft.note, date: draft.date };
   const ym = input.date.slice(0, 7);
   let before: BudgetStatus[] = [];
