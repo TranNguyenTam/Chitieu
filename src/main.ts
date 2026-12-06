@@ -1,11 +1,17 @@
+import '@fontsource/be-vietnam-pro/latin-400.css';
+import '@fontsource/be-vietnam-pro/vietnamese-400.css';
+import '@fontsource/be-vietnam-pro/latin-600.css';
+import '@fontsource/be-vietnam-pro/vietnamese-600.css';
+import '@fontsource/be-vietnam-pro/latin-800.css';
+import '@fontsource/be-vietnam-pro/vietnamese-800.css';
 import './style.css';
 import { db, seedCategories } from './db';
-import { formatDateVN, shiftMonth, todayLocal } from './dates';
+import { shiftMonth, todayLocal, weekdayVN } from './dates';
 import { formatVND, parseVND } from './money';
 import { addTransaction, deleteTransaction, listByMonth, summarize, updateTransaction } from './repo';
 import { budgetStatuses, newAlerts, removeBudget, setBudget, type BudgetStatus } from './budget';
 import { byCategory, byDay, compareChi, totalsByMonth, type CategoryShare, type MonthTotal } from './report';
-import { PALETTE } from './palette';
+import { catColor } from './palette';
 import { addCategory, renameCategory, setHidden } from './categories';
 import { exportData, importData, lastBackupAt, parseBackup } from './backup';
 import type { Category, Kind, Transaction } from './types';
@@ -13,8 +19,9 @@ import type { Category, Kind, Transaction } from './types';
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+type Tab = 'nhap' | 'lichsu' | 'nganSach' | 'baoCao' | 'caiDat';
 const state = {
-  tab: 'nhap' as 'nhap' | 'lichsu' | 'nganSach' | 'baoCao' | 'caiDat',
+  tab: 'nhap' as Tab,
   warn: '',
   kind: 'chi' as Kind,
   categoryId: 0,
@@ -38,27 +45,48 @@ function pickDefaultCategory() {
   state.categoryId = first?.id ?? 0;
 }
 
+const ICONS: Record<Tab, string> = {
+  nhap: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  lichsu: '<path d="M5 7h14M5 12h14M5 17h9"/>',
+  nganSach: '<path d="M4.5 17a8 8 0 1 1 15 0"/><path d="M12 13l3.5-4"/>',
+  baoCao: '<path d="M6 20v-9M12 20V5M18 20v-6"/>',
+  caiDat: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
+};
+
+function barHtml(): string {
+  const tabs: [Tab, string][] = [
+    ['nhap', state.editing ? 'Sửa' : 'Nhập'], ['lichsu', 'Lịch sử'], ['nganSach', 'Ngân sách'], ['baoCao', 'Báo cáo'], ['caiDat', 'Cài đặt'],
+  ];
+  return `<nav class="bar" aria-label="Chức năng"><div>${tabs.map(([t, label]) =>
+    `<button data-tab="${t}" class="${state.tab === t ? 'on' : ''}" ${state.tab === t ? 'aria-current="page"' : ''}>
+      <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[t]}</svg></span>${label}</button>`).join('')}</div></nav>`;
+}
+
 function formHtml(): string {
   const e = state.editing;
   const cats = state.cats.filter((c) => c.kind === state.kind);
   return `
-  <form id="f" class="card" autocomplete="off">
-    <div class="seg">
-      <button type="button" data-kind="chi" class="${state.kind === 'chi' ? 'on chi' : ''}">Chi</button>
-      <button type="button" data-kind="thu" class="${state.kind === 'thu' ? 'on thu' : ''}">Thu</button>
-    </div>
-    <label>Số tiền (₫)
-      <input id="amount" inputmode="numeric" placeholder="0" value="${e ? esc(formatVND(e.amount).replace(' ₫', '')) : ''}" ${e ? '' : 'autofocus'}>
-    </label>
+  <form id="f" autocomplete="off">
+    <section class="hero" data-mode="${state.kind}">
+      <div class="seg">
+        <button type="button" data-kind="chi" class="${state.kind === 'chi' ? 'on chi' : ''}">Chi</button>
+        <button type="button" data-kind="thu" class="${state.kind === 'thu' ? 'on thu' : ''}">Thu</button>
+      </div>
+      <label class="amt"><span class="sr">Số tiền</span>
+        <input id="amount" inputmode="numeric" placeholder="0" value="${e ? esc(formatVND(e.amount).replace(' ₫', '')) : ''}" ${e ? '' : 'autofocus'}>
+        <span class="cur">₫</span></label>
+    </section>
     <div class="chips" role="radiogroup" aria-label="Danh mục">
-      ${cats.map((c) => `<button type="button" role="radio" aria-checked="${c.id === state.categoryId}" data-cat="${c.id}" class="${c.id === state.categoryId ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
+      ${cats.map((c) => `<button type="button" role="radio" aria-checked="${c.id === state.categoryId}" data-cat="${c.id}" style="--c:${catColor(c.id!)}" class="${c.id === state.categoryId ? 'on' : ''}"><i></i>${esc(c.name)}</button>`).join('')}
     </div>
-    <label>Ghi chú <input id="note" maxlength="100" value="${e ? esc(e.note) : ''}"></label>
-    <label>Ngày <input id="date" type="date" value="${e ? e.date : todayLocal()}" required></label>
+    <div class="group">
+      <label class="field"><span>Ghi chú</span><input id="note" maxlength="100" placeholder="Không bắt buộc" value="${e ? esc(e.note) : ''}"></label>
+      <label class="field"><span>Ngày</span><input id="date" type="date" value="${e ? e.date : todayLocal()}" required></label>
+    </div>
     <p class="err" role="alert">${esc(state.error)}</p>
     <div class="row">
       <button class="primary" type="submit">${e ? 'Cập nhật' : 'Lưu'}</button>
-      ${e ? '<button type="button" id="cancel">Hủy</button><button type="button" id="del" class="danger">Xóa</button>' : ''}
+      ${e ? '<button type="button" id="cancel" class="ghost">Hủy</button><button type="button" id="del" class="ghost danger">Xóa</button>' : ''}
     </div>
   </form>`;
 }
@@ -66,9 +94,18 @@ function formHtml(): string {
 const monthNavHtml = () => `
   <div class="monthnav">
     <button id="prev" aria-label="Tháng trước">‹</button>
-    <strong>Tháng ${state.month.slice(5)}/${state.month.slice(0, 4)}</strong>
+    <strong>Tháng ${state.month.slice(5)}, ${state.month.slice(0, 4)}</strong>
     <button id="next" aria-label="Tháng sau">›</button>
   </div>`;
+
+function overviewHtml(list: Transaction[]): string {
+  const s = summarize(list);
+  return `<div class="balance"><small>Còn lại trong tháng</small><div class="big ${s.conLai < 0 ? 'chi' : ''}">${formatVND(s.conLai)}</div></div>
+  <div class="split">
+    <div class="thu"><small>Thu</small><b>${formatVND(s.thu)}</b></div>
+    <div class="chi"><small>Chi</small><b>${formatVND(s.chi)}</b></div>
+  </div>`;
+}
 
 let budgets: BudgetStatus[] = [];
 const budgetLabel = (id: number) => (id === 0 ? 'Tổng chi' : catName(id));
@@ -77,69 +114,77 @@ function budgetHtml(): string {
   const chiCats = state.cats.filter((c) => c.kind === 'chi');
   const rows = budgets.map((b) => {
     const pct = Math.min(100, Math.floor((b.spent * 100) / b.limit));
-    const note = b.level === 'over' ? `Vượt ${formatVND(b.spent - b.limit)}` : `Còn ${formatVND(b.limit - b.spent)}`;
-    return `<div class="card bud ${b.level}">
-      <div class="row2"><b>${esc(budgetLabel(b.categoryId))}</b>
-        <button class="link" data-delbud="${b.categoryId}" aria-label="Xóa ngân sách ${esc(budgetLabel(b.categoryId))}">Xóa</button></div>
-      <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
-      <div class="row2"><small>${formatVND(b.spent)} / ${formatVND(b.limit)}</small><small class="lv">${note}</small></div>
+    const note = b.spent === b.limit ? 'Đã dùng hết' : b.level === 'over' ? `Vượt ${formatVND(b.spent - b.limit)}` : `Còn ${formatVND(b.limit - b.spent)}`;
+    return `<div class="bud ${b.level}">
+      <div class="top"><b>${esc(budgetLabel(b.categoryId))}</b>
+        <button class="link danger" data-delbud="${b.categoryId}" aria-label="Xóa ngân sách ${esc(budgetLabel(b.categoryId))}">Xóa</button></div>
+      <div class="bar-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
+      <div class="meta"><span>${formatVND(b.spent)} / ${formatVND(b.limit)}</span><span class="lv">${note}</span></div>
     </div>`;
   }).join('');
   return `${monthNavHtml()}
-  ${rows || '<p class="muted">Chưa đặt ngân sách nào. Hạn mức áp dụng cho mọi tháng.</p>'}
-  <form id="bf" class="card" autocomplete="off">
-    <label>Áp dụng cho
-      <select id="bcat"><option value="0">Tổng chi tháng</option>
-        ${chiCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
-    </label>
-    <label>Hạn mức mỗi tháng (₫) <input id="blimit" inputmode="numeric" placeholder="0"></label>
+  ${rows ? `<div class="group">${rows}</div>` : '<p class="empty">Chưa có ngân sách nào.<br>Hạn mức bạn đặt sẽ áp dụng cho mọi tháng.</p>'}
+  <h2>Đặt ngân sách</h2>
+  <form id="bf" autocomplete="off">
+    <div class="group">
+      <label class="field"><span>Áp dụng</span>
+        <select id="bcat"><option value="0">Tổng chi tháng</option>
+          ${chiCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>Hạn mức</span><input id="blimit" inputmode="numeric" placeholder="Số tiền mỗi tháng"></label>
+    </div>
     <p class="err" role="alert">${esc(state.error)}</p>
     <div class="row"><button class="primary" type="submit">Lưu ngân sách</button></div>
   </form>`;
 }
 
 function listHtml(list: Transaction[]): string {
-  const s = summarize(list);
-  let html = `${monthNavHtml()}
-  <div class="sum card">
-    <div><span>Thu</span><b class="thu">${formatVND(s.thu)}</b></div>
-    <div><span>Chi</span><b class="chi">${formatVND(s.chi)}</b></div>
-    <div><span>Còn lại</span><b>${formatVND(s.conLai)}</b></div>
-  </div>`;
-  if (!list.length) return html + '<p class="muted">Chưa có giao dịch trong tháng này.</p>';
+  let html = monthNavHtml() + overviewHtml(list);
+  if (!list.length) return html + '<p class="empty">Chưa có giao dịch trong tháng này.</p>';
+  const chiOf = new Map<string, number>();
+  for (const t of list) if (t.kind === 'chi') chiOf.set(t.date, (chiOf.get(t.date) ?? 0) + t.amount);
   let day = '';
   for (const t of list) {
-    if (t.date !== day) { day = t.date; html += `<h3>${formatDateVN(day)}</h3>`; }
+    if (t.date !== day) {
+      if (day) html += '</div>';
+      day = t.date;
+      const chi = chiOf.get(day);
+      html += `<div class="day"><span>${weekdayVN(day)}, ${day.slice(8)}/${day.slice(5, 7)}</span>${chi ? `<b>-${formatVND(chi)}</b>` : ''}</div><div class="group">`;
+    }
+    const name = catName(t.categoryId);
     html += `<button class="tx" data-id="${t.id}">
-      <span><b>${esc(catName(t.categoryId))}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>
-      <span class="${t.kind}">${t.kind === 'thu' ? '+' : '-'}${formatVND(t.amount)}</span></button>`;
+      <span class="dot" style="--c:${catColor(t.categoryId)}" aria-hidden="true">${esc([...name][0]?.toUpperCase() ?? '?')}</span>
+      <span class="what"><b>${esc(name)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>
+      <span class="sum ${t.kind}">${t.kind === 'thu' ? '+' : '-'}${formatVND(t.amount)}</span></button>`;
   }
-  return html;
+  return html + '</div>';
 }
 
 let lastBackup: number | null = null;
 
 function settingsHtml(): string {
-  const section = (kind: Kind, title: string) => `<h3>${title}</h3>` + state.allCats.filter((c) => c.kind === kind).map((c) =>
-    `<div class="card catrow ${c.hidden ? 'hid' : ''}"><span>${esc(c.name)}${c.hidden ? ' <small>(đã ẩn)</small>' : ''}</span>
-      <span><button class="link ok" data-rename="${c.id}">Sửa</button>
-      <button class="link ok" data-hide="${c.id}" data-to="${c.hidden ? 0 : 1}">${c.hidden ? 'Hiện' : 'Ẩn'}</button></span></div>`).join('');
+  const section = (kind: Kind, title: string) => `<h2>${title}</h2><div class="group">` + state.allCats.filter((c) => c.kind === kind).map((c) =>
+    `<div class="catrow ${c.hidden ? 'hid' : ''}"><span>${esc(c.name)}${c.hidden ? ' <small>(đã ẩn)</small>' : ''}</span>
+      <span><button class="link" data-rename="${c.id}">Sửa</button>
+      <button class="link" data-hide="${c.id}" data-to="${c.hidden ? 0 : 1}">${c.hidden ? 'Hiện' : 'Ẩn'}</button></span></div>`).join('') + '</div>';
   const when = lastBackup ? new Date(lastBackup).toLocaleString('vi-VN') : 'chưa bao giờ';
   return `
-  <h3>Sao lưu dữ liệu</h3>
-  <div class="card">
-    <p class="muted cmp">Dữ liệu chỉ nằm trên điện thoại này. Xóa dữ liệu trình duyệt hoặc mất máy là mất hết, hãy sao lưu thường xuyên.</p>
-    <p class="cmp">Sao lưu gần nhất: <b>${esc(when)}</b></p>
-    <div class="row"><button class="primary" id="export" type="button">Xuất file sao lưu</button></div>
-    <label>Khôi phục từ file (thay thế toàn bộ dữ liệu hiện tại)
-      <input id="importfile" type="file" accept="application/json,.json"></label>
+  <h2>Sao lưu dữ liệu</h2>
+  <div class="panel">
+    <p class="note" style="margin-top:0">Dữ liệu chỉ nằm trên điện thoại này. Xóa dữ liệu trình duyệt hoặc mất máy là mất hết, hãy sao lưu thường xuyên.</p>
+    <p class="note">Sao lưu gần nhất: <b>${esc(when)}</b></p>
+    <button class="primary" id="export" type="button">Xuất file sao lưu</button>
+    <label class="ghost filebtn mt">Khôi phục từ file sao lưu
+      <input id="importfile" class="sr" type="file" accept="application/json,.json"></label>
+    <p class="note">Khôi phục sẽ thay thế toàn bộ dữ liệu hiện tại.</p>
     <p class="err" role="alert">${esc(state.error)}</p>
   </div>
-  <h3>Thêm danh mục</h3>
-  <form id="cf" class="card" autocomplete="off">
-    <div class="seg"><select id="ckind" aria-label="Loại"><option value="chi">Chi</option><option value="thu">Thu</option></select></div>
-    <label>Tên danh mục <input id="cname" maxlength="30"></label>
-    <div class="row"><button class="primary" type="submit">Thêm</button></div>
+  <h2>Thêm danh mục</h2>
+  <form id="cf" autocomplete="off">
+    <div class="group">
+      <label class="field"><span>Loại</span><select id="ckind"><option value="chi">Chi</option><option value="thu">Thu</option></select></label>
+      <label class="field"><span>Tên</span><input id="cname" maxlength="30" placeholder="Ví dụ: Thú cưng"></label>
+    </div>
+    <div class="row"><button class="primary" type="submit">Thêm danh mục</button></div>
   </form>
   ${section('chi', 'Danh mục chi')}${section('thu', 'Danh mục thu')}`;
 }
@@ -156,29 +201,26 @@ async function loadReport(): Promise<Report> {
 function compareHtml(chi: number, prev: number): string {
   if (chi === 0 && prev === 0) return '';
   const c = compareChi(chi, prev);
-  if (c.pct === null) return '<p class="muted cmp">Tháng trước không có khoản chi để so sánh.</p>';
+  if (c.pct === null) return '<p class="cmp">Tháng trước không có khoản chi để so sánh.</p>';
   const dir = c.diff === 0 ? 'bằng' : c.diff > 0 ? 'tăng' : 'giảm';
-  return `<p class="muted cmp">Chi so với tháng trước: <b class="${c.diff > 0 ? 'chi' : c.diff < 0 ? 'thu' : ''}">${dir} ${Math.abs(c.pct)}% (${c.diff > 0 ? '+' : ''}${formatVND(c.diff)})</b></p>`;
+  return `<p class="cmp">Chi so với tháng trước: <b class="${c.diff > 0 ? 'chi' : c.diff < 0 ? 'thu' : ''}">${dir} ${Math.abs(c.pct)}% (${c.diff > 0 ? '+' : ''}${formatVND(c.diff)})</b></p>`;
 }
 
 function reportHtml(r: Report): string {
   const s = summarize(r.list);
-  const legend = r.shares.map((x, i) => `<li><i style="background:${PALETTE[i % PALETTE.length]}"></i><span>${esc(catName(x.categoryId))}</span><b>${formatVND(x.amount)}</b><small>${x.pct}%</small></li>`).join('');
-  return `${monthNavHtml()}
-  <div class="sum card">
-    <div><span>Thu</span><b class="thu">${formatVND(s.thu)}</b></div>
-    <div><span>Chi</span><b class="chi">${formatVND(s.chi)}</b></div>
-    <div><span>Còn lại</span><b>${formatVND(s.conLai)}</b></div>
-  </div>
+  const legend = r.shares.map((x) => `<li><i style="background:${catColor(x.categoryId)}"></i><span>${esc(catName(x.categoryId))}</span><b>${formatVND(x.amount)}</b><small>${x.pct}%</small></li>`).join('');
+  return `${monthNavHtml()}${overviewHtml(r.list)}
   ${compareHtml(s.chi, r.prevChi)}
   ${r.shares.length ? `
-  <h3>Chi theo danh mục</h3>
-  <div class="chart pie"><canvas id="c-pie" role="img" aria-label="Biểu đồ tròn chi theo danh mục"></canvas></div>
-  <ul class="legend">${legend}</ul>
-  <h3>Chi theo ngày</h3>
-  <div class="chart"><canvas id="c-day" role="img" aria-label="Biểu đồ cột chi theo ngày trong tháng"></canvas></div>` : '<p class="muted">Chưa có khoản chi trong tháng này.</p>'}
-  <h3>6 tháng gần nhất</h3>
-  <div class="chart"><canvas id="c-trend" role="img" aria-label="Biểu đồ cột thu và chi 6 tháng gần nhất"></canvas></div>`;
+  <h2>Chi theo danh mục</h2>
+  <div class="panel">
+    <div class="chart pie"><canvas id="c-pie" role="img" aria-label="Biểu đồ tròn chi theo danh mục"></canvas></div>
+    <ul class="legend">${legend}</ul>
+  </div>
+  <h2>Chi theo ngày</h2>
+  <div class="panel"><div class="chart"><canvas id="c-day" role="img" aria-label="Biểu đồ cột chi theo ngày trong tháng"></canvas></div></div>` : '<p class="empty">Chưa có khoản chi trong tháng này.</p>'}
+  <h2>6 tháng gần nhất</h2>
+  <div class="panel"><div class="chart"><canvas id="c-trend" role="img" aria-label="Biểu đồ cột thu và chi 6 tháng gần nhất"></canvas></div></div>`;
 }
 
 async function drawReport(r: Report) {
@@ -187,7 +229,7 @@ async function drawReport(r: Report) {
   drawCharts(
     { pie: q('#c-pie'), day: q('#c-day'), trend: q('#c-trend') },
     {
-      pie: { labels: r.shares.map((x) => catName(x.categoryId)), values: r.shares.map((x) => x.amount) },
+      pie: { labels: r.shares.map((x) => catName(x.categoryId)), values: r.shares.map((x) => x.amount), colors: r.shares.map((x) => catColor(x.categoryId)) },
       day: r.days,
       trend: { labels: r.trend.map((x) => `${x.ym.slice(5)}/${x.ym.slice(2, 4)}`), thu: r.trend.map((x) => x.thu), chi: r.trend.map((x) => x.chi) },
     },
@@ -201,19 +243,13 @@ async function render() {
   if (state.tab === 'caiDat') lastBackup = await lastBackupAt(db);
   const body = state.tab === 'nhap' ? formHtml() : state.tab === 'lichsu' ? listHtml(list)
     : state.tab === 'nganSach' ? budgetHtml() : state.tab === 'baoCao' ? reportHtml(report!) : settingsHtml();
+  // Ký hiệu ₫ có gạch chân đậm: thu nhỏ để số tiền đọc rõ hơn.
   app.innerHTML = `
   <main class="shell">
-    <nav class="tabs">
-      <button data-tab="nhap" class="${state.tab === 'nhap' ? 'on' : ''}">${state.editing ? 'Sửa' : 'Nhập'}</button>
-      <button data-tab="lichsu" class="${state.tab === 'lichsu' ? 'on' : ''}">Lịch sử</button>
-      <button data-tab="nganSach" class="${state.tab === 'nganSach' ? 'on' : ''}">Ngân sách</button>
-      <button data-tab="baoCao" class="${state.tab === 'baoCao' ? 'on' : ''}">Báo cáo</button>
-      <button data-tab="caiDat" class="${state.tab === 'caiDat' ? 'on' : ''}" aria-label="Cài đặt">⚙</button>
-    </nav>
     ${state.toast ? `<p class="toast" role="status">${esc(state.toast)}</p>` : ''}
     ${state.warn ? `<p class="toast warn" role="alert">${esc(state.warn)}</p>` : ''}
     ${body}
-  </main>`;
+  </main>${barHtml()}`.replace(/ ₫/g, '<span class="vnd">₫</span>');
   state.toast = '';
   state.warn = '';
   bind();
@@ -222,7 +258,7 @@ async function render() {
 
 function bind() {
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
-    b.addEventListener('click', () => { state.tab = b.dataset.tab as typeof state.tab; state.editing = null; state.error = ''; render(); }));
+    b.addEventListener('click', () => { state.tab = b.dataset.tab as Tab; state.editing = null; state.error = ''; window.scrollTo(0, 0); render(); }));
   app.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
     b.addEventListener('click', () => { state.kind = b.dataset.kind as Kind; pickDefaultCategory(); keepDraft(); }));
   app.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((b) =>
@@ -233,7 +269,7 @@ function bind() {
     b.addEventListener('click', async () => {
       const t = await db.transactions.get(Number(b.dataset.id));
       if (!t) return;
-      state.editing = t; state.kind = t.kind; state.categoryId = t.categoryId; state.tab = 'nhap'; render();
+      state.editing = t; state.kind = t.kind; state.categoryId = t.categoryId; state.tab = 'nhap'; window.scrollTo(0, 0); render();
     }));
   app.querySelectorAll<HTMLInputElement>('#amount, #blimit').forEach((amount) =>
     amount.addEventListener('input', () => {
@@ -307,7 +343,7 @@ function bind() {
   app.querySelector('#del')?.addEventListener('click', async () => {
     if (!state.editing || !confirm('Xóa giao dịch này?')) return;
     await deleteTransaction(db, state.editing.id!);
-    state.editing = null; state.tab = 'lichsu'; state.toast = 'Đã xóa'; render();
+    state.editing = null; state.tab = 'lichsu'; state.toast = 'Đã xóa giao dịch'; render();
   });
   app.querySelector<HTMLFormElement>('#f')?.addEventListener('submit', onSubmit);
 }

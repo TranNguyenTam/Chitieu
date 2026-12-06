@@ -1,2 +1,6 @@
-export const PALETTE = ['#0b6e33', '#0284c7', '#b45309', '#7c3aed', '#be123c', '#0f766e',
-  '#4d7c0f', '#c2410c', '#1d4ed8', '#a21caf', '#64748b', '#ca8a04'];
+/** Màu danh mục: tránh lục/đỏ thuần vì hai màu đó dành riêng cho thu/chi. */
+export const PALETTE = ['#3B6FD4', '#7B5BD6', '#C0508C', '#D9822B', '#B5933A', '#4C9A8F',
+  '#6E8B3D', '#2B8CA8', '#9A6B4F', '#5C6B8A', '#C0654E', '#7F8F99'];
+
+/** Màu ổn định theo mã danh mục, dùng chung cho danh sách và biểu đồ. */
+export const catColor = (id: number): string => PALETTE[Math.abs(id) % PALETTE.length];

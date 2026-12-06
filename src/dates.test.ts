@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateVN, monthRange, shiftMonth, todayLocal } from './dates';
+import { formatDateVN, monthRange, shiftMonth, todayLocal, weekdayVN } from './dates';
 
 describe('dates', () => {
   it('todayLocal dùng ngày địa phương, không lệch múi giờ', () => {
@@ -17,5 +17,10 @@ describe('dates', () => {
   });
   it('formatDateVN', () => {
     expect(formatDateVN('2026-12-05')).toBe('05/12/2026');
+  });
+  it('weekdayVN', () => {
+    expect(weekdayVN('2026-12-06')).toBe('Chủ nhật');
+    expect(weekdayVN('2026-12-07')).toBe('Thứ hai');
+    expect(weekdayVN('2028-02-29')).toBe('Thứ ba');
   });
 });
