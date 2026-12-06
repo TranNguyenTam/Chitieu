@@ -7,10 +7,10 @@ import '@fontsource/be-vietnam-pro/vietnamese-800.css';
 import './style.css';
 import { db, seedCategories } from './db';
 import { shiftMonth, todayLocal, weekdayVN } from './dates';
-import { evalAmount, formatExpr, formatVND, hasOperator, parseVND } from './money';
+import { evalAmount, formatCompact, formatExpr, formatVND, hasOperator, parseVND } from './money';
 import { addTransaction, deleteTransaction, listByMonth, summarize, updateTransaction } from './repo';
 import { budgetStatuses, newAlerts, removeBudget, setBudget, type BudgetStatus } from './budget';
-import { byCategory, byDay, compareChi, totalsByMonth, type CategoryShare, type MonthTotal } from './report';
+import { byCategory, byDay, byDayThu, calendarCells, compareChi, dayStats, perDayAllowance, totalsByMonth, type CategoryShare, type MonthTotal } from './report';
 import { catColor } from './palette';
 import { addCategory, renameCategory, setHidden } from './categories';
 import { exportData, importData, lastBackupAt, parseBackup } from './backup';
@@ -32,6 +32,11 @@ const state = {
   allCats: [] as Category[],
   toast: '',
   error: '',
+  /** Tab Lịch sử: danh sách hoặc lịch tháng. */
+  logView: 'list' as 'list' | 'cal',
+  selDay: null as string | null,
+  /** Ngày điền sẵn khi bấm "Thêm giao dịch ngày này" ở lịch. */
+  draftDate: null as string | null,
 };
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const catName = (id: number) => state.allCats.find((c) => c.id === id)?.name ?? '(đã xóa)';
@@ -89,7 +94,7 @@ function formHtml(): string {
     </div>
     <div class="group">
       <label class="field"><span>Ghi chú</span><input id="note" maxlength="100" placeholder="Không bắt buộc" value="${e ? esc(e.note) : ''}"></label>
-      <label class="field"><span>Ngày</span><input id="date" type="date" value="${e ? e.date : todayLocal()}" required></label>
+      <label class="field"><span>Ngày</span><input id="date" type="date" value="${e ? e.date : state.draftDate ?? todayLocal()}" required></label>
     </div>
     <p class="err" role="alert">${esc(state.error)}</p>
     <div class="row">
@@ -145,24 +150,92 @@ function budgetHtml(): string {
   </form>`;
 }
 
+const txRowHtml = (t: Transaction): string => {
+  const name = catName(t.categoryId);
+  return `<button class="tx" data-id="${t.id}">
+      <span class="dot" style="--c:${catColor(t.categoryId)}" aria-hidden="true">${esc([...name][0]?.toUpperCase() ?? '?')}</span>
+      <span class="what"><b>${esc(name)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>
+      <span class="sum ${t.kind}">${t.kind === 'thu' ? '+' : '-'}${formatVND(t.amount)}</span></button>`;
+};
+
+const dayTitle = (date: string) => `${weekdayVN(date)}, ${date.slice(8)}/${date.slice(5, 7)}`;
+/** Dùng trong thuộc tính aria-label: không để ký hiệu ₫ lọt vào vì render() thay nó bằng thẻ HTML. */
+const dong = (n: number) => formatVND(n).replace(' ₫', ' đồng');
+
+const viewToggleHtml = () => `
+  <div class="seg views" role="group" aria-label="Kiểu xem">
+    <button type="button" data-view="list" class="${state.logView === 'list' ? 'on' : ''}">Danh sách</button>
+    <button type="button" data-view="cal" class="${state.logView === 'cal' ? 'on' : ''}">Lịch</button>
+  </div>`;
+
+let totalBudgetLimit: number | undefined;
+
+function selectedDay(): string | null {
+  if (state.selDay?.startsWith(state.month)) return state.selDay;
+  const today = todayLocal();
+  return today.startsWith(state.month) ? today : null;
+}
+
+function calendarHtml(list: Transaction[]): string {
+  const chi = byDay(list, state.month);
+  const thu = byDayThu(list, state.month);
+  const max = Math.max(0, ...chi);
+  const today = todayLocal();
+  const sel = selectedDay();
+  const total = chi.reduce((a, b) => a + b, 0);
+  const st = dayStats(chi, state.month, today);
+  const allow = perDayAllowance(totalBudgetLimit, total, state.month, today);
+
+  const rows: string[] = [];
+  if (st.avg !== null) rows.push(`<div class="catrow"><span>Chi trung bình mỗi ngày</span><b>${formatVND(st.avg)}</b></div>`);
+  if (st.max) rows.push(`<div class="catrow"><span>Ngày chi nhiều nhất</span><b>${String(st.max.day).padStart(2, '0')}/${state.month.slice(5)}, ${formatVND(st.max.amount)}</b></div>`);
+  if (allow?.kind === 'ok') rows.push(`<div class="catrow"><span>Có thể chi mỗi ngày<small> trong ${allow.daysLeft} ngày còn lại</small></span><b>${formatVND(allow.perDay)}</b></div>`);
+  if (allow?.kind === 'over') rows.push(`<div class="catrow"><span>Ngân sách tổng tháng này</span><b class="chi">${allow.over === 0 ? 'Đã dùng hết' : `Vượt ${formatVND(allow.over)}`}</b></div>`);
+
+  const cells = calendarCells(state.month).map((d) => {
+    if (d === null) return '<span class="cell blank"></span>';
+    const date = `${state.month}-${String(d).padStart(2, '0')}`;
+    const v = chi[d - 1];
+    const t = thu[d - 1];
+    const heat = v > 0 && max > 0 ? Math.round(10 + 45 * Math.sqrt(v / max)) : 0;
+    const label = `Ngày ${d}, ${v ? `chi ${dong(v)}` : 'không chi'}${t ? `, thu ${dong(t)}` : ''}`;
+    return `<button type="button" class="cell ${date === sel ? 'sel' : ''} ${date === today ? 'today' : ''}" data-day="${date}" style="--h:${heat}%" aria-label="${label}" aria-pressed="${date === sel}">
+      <span class="dn">${d}</span>${v ? `<span class="amc">${formatCompact(v)}</span>` : '<span></span>'}${t ? '<i class="tdot"></i>' : ''}</button>`;
+  }).join('');
+
+  let detail = '<p class="empty">Chọn một ngày để xem chi tiết.</p>';
+  if (sel) {
+    const dayList = list.filter((t) => t.date === sel);
+    const dc = dayList.filter((t) => t.kind === 'chi').reduce((a, t) => a + t.amount, 0);
+    const dt = dayList.filter((t) => t.kind === 'thu').reduce((a, t) => a + t.amount, 0);
+    detail = `<div class="day"><span>${dayTitle(sel)}</span><span>${dt ? `<b class="thu">+${formatVND(dt)}</b> ` : ''}${dc ? `<b>-${formatVND(dc)}</b>` : ''}</span></div>
+      ${dayList.length ? `<div class="group">${dayList.map(txRowHtml).join('')}</div>` : '<p class="empty">Không có giao dịch ngày này.</p>'}
+      <div class="row"><button type="button" class="ghost" data-add="${sel}" style="flex:1">Thêm giao dịch ngày này</button></div>`;
+  }
+
+  return `${rows.length ? `<div class="group mt stats">${rows.join('')}</div>` : ''}
+  <div class="dow" aria-hidden="true">${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((x) => `<span>${x}</span>`).join('')}</div>
+  <div class="cal">${cells}</div>
+  <p class="note legend-cal">Màu đậm hơn là ngày chi nhiều hơn. Chấm lục là ngày có khoản thu.</p>
+  ${detail}`;
+}
+
 function listHtml(list: Transaction[]): string {
-  let html = monthNavHtml() + overviewHtml(list);
-  if (!list.length) return html + '<p class="empty">Chưa có giao dịch trong tháng này.</p>';
+  const head = monthNavHtml() + viewToggleHtml() + overviewHtml(list);
+  if (state.logView === 'cal') return head + calendarHtml(list);
+  if (!list.length) return head + '<p class="empty">Chưa có giao dịch trong tháng này.</p>';
   const chiOf = new Map<string, number>();
   for (const t of list) if (t.kind === 'chi') chiOf.set(t.date, (chiOf.get(t.date) ?? 0) + t.amount);
+  let html = head;
   let day = '';
   for (const t of list) {
     if (t.date !== day) {
       if (day) html += '</div>';
       day = t.date;
       const chi = chiOf.get(day);
-      html += `<div class="day"><span>${weekdayVN(day)}, ${day.slice(8)}/${day.slice(5, 7)}</span>${chi ? `<b>-${formatVND(chi)}</b>` : ''}</div><div class="group">`;
+      html += `<div class="day"><span>${dayTitle(day)}</span>${chi ? `<b>-${formatVND(chi)}</b>` : ''}</div><div class="group">`;
     }
-    const name = catName(t.categoryId);
-    html += `<button class="tx" data-id="${t.id}">
-      <span class="dot" style="--c:${catColor(t.categoryId)}" aria-hidden="true">${esc([...name][0]?.toUpperCase() ?? '?')}</span>
-      <span class="what"><b>${esc(name)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>
-      <span class="sum ${t.kind}">${t.kind === 'thu' ? '+' : '-'}${formatVND(t.amount)}</span></button>`;
+    html += txRowHtml(t);
   }
   return html + '</div>';
 }
@@ -226,7 +299,7 @@ function reportHtml(r: Report): string {
     <ul class="legend">${legend}</ul>
   </div>
   <h2>Chi theo ngày</h2>
-  <div class="panel"><div class="chart"><canvas id="c-day" role="img" aria-label="Biểu đồ cột chi theo ngày trong tháng"></canvas></div></div>` : '<p class="empty">Chưa có khoản chi trong tháng này.</p>'}
+  <div class="panel"><div class="chart"><canvas id="c-day" role="img" aria-label="Biểu đồ cột chi theo ngày trong tháng"></canvas></div><p class="note" style="margin-bottom:0">Bấm vào một cột để xem các khoản của ngày đó.</p></div>` : '<p class="empty">Chưa có khoản chi trong tháng này.</p>'}
   <h2>6 tháng gần nhất</h2>
   <div class="panel"><div class="chart"><canvas id="c-trend" role="img" aria-label="Biểu đồ cột thu và chi 6 tháng gần nhất"></canvas></div></div>`;
 }
@@ -241,11 +314,13 @@ async function drawReport(r: Report) {
       day: r.days,
       trend: { labels: r.trend.map((x) => `${x.ym.slice(5)}/${x.ym.slice(2, 4)}`), thu: r.trend.map((x) => x.thu), chi: r.trend.map((x) => x.chi) },
     },
+    { onDay: (day) => { state.tab = 'lichsu'; state.logView = 'cal'; state.selDay = `${state.month}-${String(day).padStart(2, '0')}`; window.scrollTo(0, 0); render(); } },
   );
 }
 
 async function render() {
   const list = state.tab === 'lichsu' ? await listByMonth(db, state.month) : [];
+  if (state.tab === 'lichsu' && state.logView === 'cal') totalBudgetLimit = (await db.budgets.get(0))?.limit;
   if (state.tab === 'nganSach') budgets = await budgetStatuses(db, state.month);
   report = state.tab === 'baoCao' ? await loadReport() : null;
   if (state.tab === 'caiDat') lastBackup = await lastBackupAt(db);
@@ -266,13 +341,21 @@ async function render() {
 
 function bind() {
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
-    b.addEventListener('click', () => { state.tab = b.dataset.tab as Tab; state.editing = null; state.error = ''; window.scrollTo(0, 0); render(); }));
+    b.addEventListener('click', () => { state.tab = b.dataset.tab as Tab; state.editing = null; state.error = ''; state.draftDate = null; window.scrollTo(0, 0); render(); }));
   app.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
     b.addEventListener('click', () => { state.kind = b.dataset.kind as Kind; pickDefaultCategory(); keepDraft(); }));
   app.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((b) =>
     b.addEventListener('click', () => { state.categoryId = Number(b.dataset.cat); keepDraft(); }));
-  app.querySelector('#prev')?.addEventListener('click', () => { state.month = shiftMonth(state.month, -1); render(); });
-  app.querySelector('#next')?.addEventListener('click', () => { state.month = shiftMonth(state.month, 1); render(); });
+  app.querySelector('#prev')?.addEventListener('click', () => { state.month = shiftMonth(state.month, -1); state.selDay = null; render(); });
+  app.querySelector('#next')?.addEventListener('click', () => { state.month = shiftMonth(state.month, 1); state.selDay = null; render(); });
+  app.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
+    b.addEventListener('click', () => { state.logView = b.dataset.view as 'list' | 'cal'; render(); }));
+  app.querySelectorAll<HTMLButtonElement>('[data-day]').forEach((b) =>
+    b.addEventListener('click', () => { state.selDay = b.dataset.day!; render(); }));
+  app.querySelector<HTMLButtonElement>('[data-add]')?.addEventListener('click', (ev) => {
+    state.draftDate = (ev.currentTarget as HTMLButtonElement).dataset.add!;
+    state.editing = null; state.tab = 'nhap'; window.scrollTo(0, 0); render();
+  });
   app.querySelectorAll<HTMLButtonElement>('[data-id]').forEach((b) =>
     b.addEventListener('click', async () => {
       const t = await db.transactions.get(Number(b.dataset.id));

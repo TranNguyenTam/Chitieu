@@ -17,12 +17,49 @@ export function byCategory(list: Transaction[]): CategoryShare[] {
     .sort((a, b) => b.amount - a.amount);
 }
 
-/** Tổng chi từng ngày; chỉ số 0 là ngày 1. */
-export function byDay(list: Transaction[], ym: string): number[] {
+function sumByDay(list: Transaction[], ym: string, kind: 'chi' | 'thu'): number[] {
   const days = Number(monthRange(ym).to.slice(8));
   const out = new Array<number>(days).fill(0);
-  for (const t of list) if (t.kind === 'chi') out[Number(t.date.slice(8)) - 1] += t.amount;
+  for (const t of list) if (t.kind === kind) out[Number(t.date.slice(8)) - 1] += t.amount;
   return out;
+}
+
+/** Tổng chi từng ngày; chỉ số 0 là ngày 1. */
+export const byDay = (list: Transaction[], ym: string): number[] => sumByDay(list, ym, 'chi');
+export const byDayThu = (list: Transaction[], ym: string): number[] => sumByDay(list, ym, 'thu');
+
+/** Lưới lịch tháng, tuần bắt đầu từ thứ hai; null là ô trống đầu/cuối. */
+export function calendarCells(ym: string): (number | null)[] {
+  const [y, m] = ym.split('-').map(Number);
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const days = Number(monthRange(ym).to.slice(8));
+  const cells: (number | null)[] = [...new Array<null>(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+
+export interface DayStats { elapsed: number; avg: number | null; max: { day: number; amount: number } | null }
+
+/** Số liệu theo ngày; `today` dạng YYYY-MM-DD. Tháng đã qua tính cả tháng, tháng tương lai không có số liệu. */
+export function dayStats(chiByDay: number[], ym: string, today: string): DayStats {
+  const nowYm = today.slice(0, 7);
+  const elapsed = ym === nowYm ? Number(today.slice(8)) : ym < nowYm ? chiByDay.length : 0;
+  // Khoản chi ghi cho ngày chưa tới không tính vào trung bình hay ngày chi nhiều nhất.
+  const past = chiByDay.slice(0, elapsed);
+  const total = past.reduce((a, b) => a + b, 0);
+  let max: DayStats['max'] = null;
+  past.forEach((amount, i) => { if (amount > 0 && (!max || amount > max.amount)) max = { day: i + 1, amount }; });
+  return { elapsed, avg: elapsed > 0 ? Math.round(total / elapsed) : null, max };
+}
+
+export type Allowance = { kind: 'ok'; perDay: number; daysLeft: number } | { kind: 'over'; over: number };
+
+/** Ngân sách tổng còn lại chia đều cho các ngày còn lại của tháng hiện tại (tính cả hôm nay). */
+export function perDayAllowance(limit: number | undefined, spent: number, ym: string, today: string): Allowance | null {
+  if (limit === undefined || ym !== today.slice(0, 7)) return null;
+  const daysLeft = Number(monthRange(ym).to.slice(8)) - Number(today.slice(8)) + 1;
+  if (spent >= limit) return { kind: 'over', over: spent - limit };
+  return { kind: 'ok', perDay: Math.floor((limit - spent) / daysLeft), daysLeft };
 }
 
 export interface MonthTotal { ym: string; thu: number; chi: number }

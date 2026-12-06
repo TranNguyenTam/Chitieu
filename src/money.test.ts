@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evalAmount, formatExpr, formatVND, hasOperator, parseVND } from './money';
+import { evalAmount, formatCompact, formatExpr, formatVND, hasOperator, parseVND } from './money';
 
 describe('formatVND', () => {
   it('nhóm hàng nghìn bằng dấu chấm', () => {
@@ -90,5 +90,26 @@ describe('formatExpr (định dạng khi đang gõ)', () => {
   });
   it('gõ tiếp từ chuỗi đã định dạng không bị lệch', () => {
     expect(formatExpr('45.000 + 30.0000')).toBe('45.000 + 300.000');
+  });
+});
+
+describe('formatCompact (số tiền gọn cho ô lịch)', () => {
+  it('dưới nghìn giữ nguyên', () => {
+    expect(formatCompact(950)).toBe('950');
+  });
+  it('nghìn dùng k, tối đa một chữ số thập phân, bỏ ,0', () => {
+    expect(formatCompact(1000)).toBe('1k');
+    expect(formatCompact(45000)).toBe('45k');
+    expect(formatCompact(45500)).toBe('45,5k');
+    expect(formatCompact(550000)).toBe('550k');
+  });
+  it('triệu dùng tr', () => {
+    expect(formatCompact(1500000)).toBe('1,5tr');
+    expect(formatCompact(20000000)).toBe('20tr');
+    expect(formatCompact(1234567)).toBe('1,2tr');
+  });
+  it('sát ranh giới triệu không ra 1000k', () => {
+    expect(formatCompact(999600)).toBe('1tr');
+    expect(formatCompact(999400)).toBe('999,4k');
   });
 });

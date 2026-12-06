@@ -207,3 +207,22 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 24px 4px 8p
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 .ops button:active { background: color-mix(in srgb, var(--ink) 18%, transparent); }
+
+/* ---------- Lịch tháng ---------- */
+.views { margin: 4px 0 8px; }
+.dow, .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.dow { margin: 16px 0 4px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.cell {
+  position: relative; min-height: 54px; padding: 5px 2px 4px; border: 1px solid transparent; border-radius: 12px;
+  background: color-mix(in srgb, var(--chi) var(--h, 0%), var(--surface));
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+}
+.cell.blank { background: transparent; pointer-events: none; }
+.cell .dn { font-size: 13px; font-weight: 500; line-height: 1.3; }
+.cell .amc { font-size: 11px; font-weight: 700; line-height: 1.2; }
+.cell.today .dn { background: var(--ink); color: var(--ink-text); border-radius: 9px; padding: 0 7px; font-weight: 700; }
+.cell.sel { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.tdot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--thu); }
+.legend-cal { margin: 8px 4px 0; font-size: 13px; }
+.catrow b { font-weight: 600; text-align: right; }
+.stats .catrow > span:first-child small { display: block; }

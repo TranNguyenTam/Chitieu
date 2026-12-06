@@ -67,3 +67,12 @@ export function formatExpr(input: string): string {
   flush();
   return out.join(' ');
 }
+
+/** Số tiền gọn cho ô hẹp (lịch): 950, 45k, 45,5k, 1,5tr. */
+export function formatCompact(n: number): string {
+  const a = Math.abs(Math.trunc(n));
+  const f = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+  if (a >= 999500) return `${f(a / 1e6)}tr`;
+  if (a >= 1000) return `${f(a / 1e3)}k`;
+  return String(a);
+}
