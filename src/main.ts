@@ -6,27 +6,32 @@ import { addTransaction, deleteTransaction, listByMonth, summarize, updateTransa
 import { budgetStatuses, newAlerts, removeBudget, setBudget, type BudgetStatus } from './budget';
 import { byCategory, byDay, compareChi, totalsByMonth, type CategoryShare, type MonthTotal } from './report';
 import { PALETTE } from './palette';
+import { addCategory, renameCategory, setHidden } from './categories';
+import { exportData, importData, lastBackupAt, parseBackup } from './backup';
 import type { Category, Kind, Transaction } from './types';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const state = {
-  tab: 'nhap' as 'nhap' | 'lichsu' | 'nganSach' | 'baoCao',
+  tab: 'nhap' as 'nhap' | 'lichsu' | 'nganSach' | 'baoCao' | 'caiDat',
   warn: '',
   kind: 'chi' as Kind,
   categoryId: 0,
   month: todayLocal().slice(0, 7),
   editing: null as Transaction | null,
   cats: [] as Category[],
+  /** Gồm cả danh mục đã ẩn: giao dịch cũ vẫn cần tên để hiển thị. */
+  allCats: [] as Category[],
   toast: '',
   error: '',
 };
 const app = document.querySelector<HTMLDivElement>('#app')!;
-const catName = (id: number) => state.cats.find((c) => c.id === id)?.name ?? '(đã xóa)';
+const catName = (id: number) => state.allCats.find((c) => c.id === id)?.name ?? '(đã xóa)';
 
 async function loadCats() {
-  state.cats = (await db.categories.orderBy('order').toArray()).filter((c) => !c.hidden);
+  state.allCats = await db.categories.orderBy('order').toArray();
+  state.cats = state.allCats.filter((c) => !c.hidden);
 }
 function pickDefaultCategory() {
   const first = state.cats.find((c) => c.kind === state.kind);
@@ -112,6 +117,33 @@ function listHtml(list: Transaction[]): string {
   return html;
 }
 
+let lastBackup: number | null = null;
+
+function settingsHtml(): string {
+  const section = (kind: Kind, title: string) => `<h3>${title}</h3>` + state.allCats.filter((c) => c.kind === kind).map((c) =>
+    `<div class="card catrow ${c.hidden ? 'hid' : ''}"><span>${esc(c.name)}${c.hidden ? ' <small>(đã ẩn)</small>' : ''}</span>
+      <span><button class="link ok" data-rename="${c.id}">Sửa</button>
+      <button class="link ok" data-hide="${c.id}" data-to="${c.hidden ? 0 : 1}">${c.hidden ? 'Hiện' : 'Ẩn'}</button></span></div>`).join('');
+  const when = lastBackup ? new Date(lastBackup).toLocaleString('vi-VN') : 'chưa bao giờ';
+  return `
+  <h3>Sao lưu dữ liệu</h3>
+  <div class="card">
+    <p class="muted cmp">Dữ liệu chỉ nằm trên điện thoại này. Xóa dữ liệu trình duyệt hoặc mất máy là mất hết, hãy sao lưu thường xuyên.</p>
+    <p class="cmp">Sao lưu gần nhất: <b>${esc(when)}</b></p>
+    <div class="row"><button class="primary" id="export" type="button">Xuất file sao lưu</button></div>
+    <label>Khôi phục từ file (thay thế toàn bộ dữ liệu hiện tại)
+      <input id="importfile" type="file" accept="application/json,.json"></label>
+    <p class="err" role="alert">${esc(state.error)}</p>
+  </div>
+  <h3>Thêm danh mục</h3>
+  <form id="cf" class="card" autocomplete="off">
+    <div class="seg"><select id="ckind" aria-label="Loại"><option value="chi">Chi</option><option value="thu">Thu</option></select></div>
+    <label>Tên danh mục <input id="cname" maxlength="30"></label>
+    <div class="row"><button class="primary" type="submit">Thêm</button></div>
+  </form>
+  ${section('chi', 'Danh mục chi')}${section('thu', 'Danh mục thu')}`;
+}
+
 interface Report { list: Transaction[]; shares: CategoryShare[]; days: number[]; trend: MonthTotal[]; prevChi: number }
 let report: Report | null = null;
 
@@ -166,8 +198,9 @@ async function render() {
   const list = state.tab === 'lichsu' ? await listByMonth(db, state.month) : [];
   if (state.tab === 'nganSach') budgets = await budgetStatuses(db, state.month);
   report = state.tab === 'baoCao' ? await loadReport() : null;
+  if (state.tab === 'caiDat') lastBackup = await lastBackupAt(db);
   const body = state.tab === 'nhap' ? formHtml() : state.tab === 'lichsu' ? listHtml(list)
-    : state.tab === 'nganSach' ? budgetHtml() : reportHtml(report!);
+    : state.tab === 'nganSach' ? budgetHtml() : state.tab === 'baoCao' ? reportHtml(report!) : settingsHtml();
   app.innerHTML = `
   <main class="shell">
     <nav class="tabs">
@@ -175,6 +208,7 @@ async function render() {
       <button data-tab="lichsu" class="${state.tab === 'lichsu' ? 'on' : ''}">Lịch sử</button>
       <button data-tab="nganSach" class="${state.tab === 'nganSach' ? 'on' : ''}">Ngân sách</button>
       <button data-tab="baoCao" class="${state.tab === 'baoCao' ? 'on' : ''}">Báo cáo</button>
+      <button data-tab="caiDat" class="${state.tab === 'caiDat' ? 'on' : ''}" aria-label="Cài đặt">⚙</button>
     </nav>
     ${state.toast ? `<p class="toast" role="status">${esc(state.toast)}</p>` : ''}
     ${state.warn ? `<p class="toast warn" role="alert">${esc(state.warn)}</p>` : ''}
@@ -224,6 +258,51 @@ function bind() {
       if (!confirm(`Xóa ngân sách "${budgetLabel(Number(b.dataset.delbud))}"?`)) return;
       await removeBudget(db, Number(b.dataset.delbud)); state.toast = 'Đã xóa ngân sách'; render();
     }));
+  app.querySelector('#export')?.addEventListener('click', async () => {
+    const blob = new Blob([JSON.stringify(await exportData(db), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `chitieu-${todayLocal()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    state.toast = 'Đã xuất file sao lưu'; render();
+  });
+  app.querySelector<HTMLInputElement>('#importfile')?.addEventListener('change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('File quá lớn');
+      const b = parseBackup(await file.text());
+      const cur = await db.transactions.count();
+      if (!confirm(`Thay thế toàn bộ dữ liệu hiện tại (${cur} giao dịch) bằng bản sao lưu (${b.transactions.length} giao dịch)? Không thể hoàn tác.`)) { input.value = ''; return; }
+      await importData(db, b);
+      await loadCats(); state.editing = null; state.error = ''; pickDefaultCategory();
+      state.toast = `Đã khôi phục ${b.transactions.length} giao dịch`;
+    } catch (e) { state.error = (e as Error).message; }
+    render();
+  });
+  app.querySelector<HTMLFormElement>('#cf')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try { await addCategory(db, val('#cname'), val('#ckind') as Kind); }
+    catch (e) { state.error = (e as Error).message; return render(); }
+    await loadCats(); state.error = ''; state.toast = 'Đã thêm danh mục'; render();
+  });
+  app.querySelectorAll<HTMLButtonElement>('[data-rename]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const id = Number(b.dataset.rename);
+      const name = prompt('Tên mới cho danh mục', catName(id));
+      if (name === null) return;
+      try { await renameCategory(db, id, name); } catch (e) { state.error = (e as Error).message; return render(); }
+      await loadCats(); state.error = ''; render();
+    }));
+  app.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await setHidden(db, Number(b.dataset.hide), b.dataset.to === '1');
+      await loadCats();
+      if (!state.cats.some((c) => c.id === state.categoryId)) pickDefaultCategory();
+      render();
+    }));
   app.querySelector('#cancel')?.addEventListener('click', () => { state.editing = null; state.tab = 'lichsu'; render(); });
   app.querySelector('#del')?.addEventListener('click', async () => {
     if (!state.editing || !confirm('Xóa giao dịch này?')) return;
@@ -268,6 +347,8 @@ async function onSubmit(ev: Event) {
 }
 
 (async () => {
+  // Xin trình duyệt không tự xóa dữ liệu khi thiếu bộ nhớ; có thể bị từ chối, không sao.
+  navigator.storage?.persist?.().catch(() => {});
   await seedCategories(db);
   await loadCats();
   pickDefaultCategory();

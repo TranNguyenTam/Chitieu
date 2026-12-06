@@ -51,3 +51,10 @@ select { width: 100%; padding: 10px; border: 1px solid var(--line); border-radiu
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: block; }
 .legend small { text-align: right; color: var(--muted); }
 .cmp { margin: 4px 0 0; font-size: 14px; }
+.catrow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; padding: 6px 12px; }
+.catrow.hid span:first-child { opacity: .6; }
+.link.ok { color: var(--green); }
+#ckind { margin: 0; }
+input[type=file] { padding: 8px; }
+.tabs button { font-size: 13px; padding: 10px 2px; min-width: 0; white-space: nowrap; }
+.tabs button[data-tab=caiDat] { flex: 0 0 44px; }
